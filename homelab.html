@@ -281,6 +281,65 @@
     </p>
     <a href="games.html"><img src="assets/images/game_select.png" class="d-block w-100"
         alt="DieNamic Engine game select screen"></a>
+
+    <h2 class="h4 fw-bold mt-5 mb-3" id="kill-your-neighbor">Kill Your Neighbor</h2>
+    <p>
+      A terminal card game written in Python for my final project in my Python course, based on a shedding game
+      my family plays. Play against one or more CPU opponents with as many decks as you like; the first player to
+      empty their hand wins the round, and the first to hit 100 points loses the match.
+    </p>
+    <p>
+      The assignment was to show comprehension, so every function, variable and action in the program prints
+      what it is doing and why as it runs. Playing a round doubles as a walkthrough of the code behind it.
+    </p>
+    <h3 class="h5 mt-4">Card rules implemented</h3>
+    <div class="table-responsive">
+      <table class="table table-bordered align-middle">
+        <caption>Special cards and what the game loop does with them</caption>
+        <thead>
+          <tr>
+            <th scope="col">Card</th>
+            <th scope="col">Effect</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>2</td>
+            <td>Next player draws 2 unless they stack another 2; penalties accumulate</td>
+          </tr>
+          <tr>
+            <td>4</td>
+            <td>Skips the next player (in a two-player game, play returns to you)</td>
+          </tr>
+          <tr>
+            <td>Jack</td>
+            <td>Playable on anything; the player chooses the new suit</td>
+          </tr>
+          <tr>
+            <td>King</td>
+            <td>Reverses the direction of play</td>
+          </tr>
+          <tr>
+            <td>Joker</td>
+            <td>Playable on anything; next player draws 5, and jokers stack</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      Scoring: 2&ndash;9 are 5 points, 10/J/Q/K are 10, Aces are 40 and Jokers are 50.
+    </p>
+    <h3 class="h5 mt-4">How it's organized</h3>
+    <ul>
+      <li><code>settings.py</code>: constants (suits, faces, hand size, losing score, terminal colors)</li>
+      <li><code>dealDeck.py</code>: builds the shuffled deck(s), deals the hands and flips the starting card</li>
+      <li><code>gameLoop.py</code>: legality checks, drawing, suit selection and the turn loop</li>
+      <li><code>main.py</code>: the guided intro and setup prompts</li>
+    </ul>
+    <p>
+      <a class="btn btn-primary" href="https://github.com/KorbenD3P0/KillYourNeighbor" target="_blank"
+        rel="noopener noreferrer">View the source on GitHub</a>
+    </p>
   </main>
   <!-- Fullscreen viewer for homepage carousel slide 1 (opened by data-bs-target="#hp1-modal") -->
   <div class="modal fade" id="hp1-modal" tabindex="-1" aria-labelledby="hp1-modal-title" aria-hidden="true">
