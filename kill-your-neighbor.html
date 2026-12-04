@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+
+<head>
+  <title>Play Kill Your Neighbor</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="assets/images/icon.png" type="image/png">
+  <script src="theme.js"></script>
+
+  <!-- Makes the page cross-origin isolated so the game's worker can wait on input() -->
+  <script src="coi-serviceworker.js"></script>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"
+    integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+  <link rel="stylesheet" href="style.css">
+
+  <style>
+    #terminal-wrap {
+      background: #0f1115;
+      border: 1px solid var(--bs-border-color);
+      border-radius: .5rem;
+      padding: .5rem;
+      height: min(70vh, 640px);
+    }
+    #terminal { height: 100%; }
+  </style>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+</head>
+
+<body>
+  <a href="#main-content" class="visually-hidden-focusable">Skip to main content</a>
+  <div id="nav-placeholder"></div>
+
+  <main id="main-content" class="container py-5">
+    <p class="eyebrow">Projects</p>
+    <h1 class="display-6 fw-bold">Play Kill Your Neighbor</h1>
+    <p class="lead">
+      This is the real Python program from my final project, running right in your browser. Click Play, then type in
+      the terminal and press Enter to answer each prompt. It explains what the code is doing as you go.
+    </p>
+    <p class="small text-secondary-emphasis">
+      The game is loaded straight from its
+      <a href="https://github.com/KorbenD3P0/KillYourNeighbor" target="_blank" rel="noopener noreferrer">GitHub
+        repository</a>, so this page always runs the latest pushed version (changes appear within a few minutes).
+    </p>
+
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <button id="play-btn" type="button" class="btn btn-primary">Play</button>
+      <button id="restart-btn" type="button" class="btn btn-outline-secondary" hidden>Restart</button>
+      <a class="btn btn-outline-secondary" href="homelab.html#kill-your-neighbor">About the project</a>
+    </div>
+
+    <p id="status" class="small text-body-secondary" role="status" aria-live="polite"></p>
+    <div id="unsupported" class="alert alert-warning" hidden>
+      Your browser couldn't enable the features the in-page game needs (this can happen in private browsing or with
+      service workers blocked). You can still read or download the
+      <a href="https://github.com/KorbenD3P0/KillYourNeighbor" target="_blank" rel="noopener noreferrer">source on
+        GitHub</a> and run it with Python 3.
+    </div>
+
+    <div id="terminal-wrap" hidden>
+      <div id="terminal" aria-label="Kill Your Neighbor game terminal"></div>
+    </div>
+  </main>
+
+  <footer class="container pb-5">
+    <p class="small text-body-secondary">&copy; 2026 Dallas Pancoast. Python runs locally in your browser via
+      <a href="https://pyodide.org/" target="_blank" rel="noopener noreferrer">Pyodide</a>; nothing you type is sent
+      anywhere.</p>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+  <script>
+    // ---- nav (same pattern as the other pages) ----
+    $("#nav-placeholder").load("navbar.html #site-nav", function () {
+      updateToggle(document.documentElement.getAttribute("data-bs-theme"));
+      $('#site-nav .nav-link[href="homelab.html"]').addClass("active").attr("aria-current", "page");
+    });
+
+    // ---- where the game comes from ----
+    // Fetched at play time, so pushing to the repo updates the site; no redeploy needed.
+    const OWNER = "KorbenD3P0", REPO = "KillYourNeighbor", BRANCH = "main";
+    const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/`;
+    // Used only if the GitHub file listing is unavailable (e.g. API rate limit).
+    const FALLBACK_FILES = ["main.py", "gameLoop.py", "dealDeck.py", "settings.py"];
+    // Local testing only: ?src=http://localhost:8000/ loads the game from there instead.
+    const LOCAL_SRC = ["localhost", "127.0.0.1"].includes(location.hostname)
+      ? new URLSearchParams(location.search).get("src") : null;
+
+    const statusEl = document.getElementById("status");
+    const playBtn = document.getElementById("play-btn");
+    const restartBtn = document.getElementById("restart-btn");
+    const wrap = document.getElementById("terminal-wrap");
+
+    const setStatus = (t) => { statusEl.textContent = t; };
+
+    if (!window.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
+      // The service worker reloads the page once to get isolated; if we're still
+      // not isolated after that, the in-page game can't run here.
+      if (sessionStorage.getItem("kyn-coi-reloaded") || !("serviceWorker" in navigator)) {
+        document.getElementById("unsupported").hidden = false;
+        playBtn.disabled = true;
+      } else {
+        setStatus("Preparing the page…");
+        playBtn.disabled = true;
+      }
+    }
+
+    // ---- terminal ----
+    const term = new Terminal({
+      convertEol: true,
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      theme: { background: "#0f1115" },
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+
+    let worker = null;
+    let ctrl, data;
+    let awaitingInput = false;
+    let lineBuf = "";
+    const queued = []; // lines typed before the game asked for them
+
+    function deliver(line) {
+      const bytes = new TextEncoder().encode(line);
+      const n = Math.min(bytes.length, data.length);
+      data.set(bytes.subarray(0, n));
+      ctrl[1] = n;
+      awaitingInput = false;
+      Atomics.store(ctrl, 0, 1);
+      Atomics.notify(ctrl, 0);
+    }
+
+    term.onData((chunk) => {
+      for (const ch of chunk) {
+        if (ch === "\r") {
+          term.write("\r\n");
+          queued.push(lineBuf);
+          lineBuf = "";
+          if (awaitingInput && queued.length) deliver(queued.shift());
+        } else if (ch === "\x7f") {
+          if (lineBuf.length) { lineBuf = lineBuf.slice(0, -1); term.write("\b \b"); }
+        } else if (ch >= " " && ch !== "\x7f") {
+          lineBuf += ch;
+          term.write(ch);
+        }
+        // escape sequences (arrows etc.) and control characters are ignored
+      }
+    });
+
+    async function listGameFiles() {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/?ref=${BRANCH}`);
+        if (!r.ok) throw new Error(r.status);
+        const files = (await r.json()).filter((f) => f.type === "file" && f.name.endsWith(".py")).map((f) => f.name);
+        if (files.includes("main.py")) return files;
+      } catch (e) { /* fall through */ }
+      return FALLBACK_FILES;
+    }
+
+    async function loadSource() {
+      const base = LOCAL_SRC || RAW;
+      const names = LOCAL_SRC ? FALLBACK_FILES : await listGameFiles();
+      const files = {};
+      await Promise.all(names.map(async (name) => {
+        const r = await fetch(base + name, { cache: "no-cache" });
+        if (!r.ok) throw new Error(`Couldn't load ${name} (${r.status})`);
+        files[name] = await r.text();
+      }));
+      return files;
+    }
+
+    async function start() {
+      if (worker) worker.terminate();
+      awaitingInput = false; lineBuf = ""; queued.length = 0;
+      playBtn.hidden = true; restartBtn.hidden = true;
+      wrap.hidden = false;
+      if (!opened) { term.open(document.getElementById("terminal")); opened = true; }
+      term.reset();
+      fit.fit();
+
+      try {
+        setStatus("Fetching the latest game from GitHub…");
+        const files = await loadSource();
+
+        ctrl = new Int32Array(new SharedArrayBuffer(8));
+        data = new Uint8Array(new SharedArrayBuffer(4096));
+        worker = new Worker("kyn/kyn-worker.js");
+
+        worker.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === "out") term.write(m.text);
+          else if (m.type === "need-input") {
+            awaitingInput = true;
+            if (queued.length) deliver(queued.shift());
+            term.focus();
+          }
+          else if (m.type === "status") setStatus(m.text);
+          else if (m.type === "ready") setStatus("Running. Click the terminal and type.");
+          else if (m.type === "done") { setStatus("Game over."); restartBtn.textContent = "Play again"; restartBtn.hidden = false; }
+          else if (m.type === "error") { setStatus("Something went wrong: " + m.text); restartBtn.textContent = "Try again"; restartBtn.hidden = false; }
+        };
+        worker.onerror = (e) => { setStatus("Worker error: " + e.message); restartBtn.textContent = "Try again"; restartBtn.hidden = false; };
+
+        worker.postMessage({ type: "start", ctrl: ctrl.buffer, data: data.buffer, files });
+      } catch (err) {
+        setStatus("Couldn't start the game: " + err.message);
+        restartBtn.textContent = "Try again"; restartBtn.hidden = false;
+      }
+    }
+
+    let opened = false;
+    window.addEventListener("resize", () => { if (!wrap.hidden) fit.fit(); });
+    playBtn.addEventListener("click", start);
+    restartBtn.addEventListener("click", start);
+  </script>
+</body>
+
+</html>
