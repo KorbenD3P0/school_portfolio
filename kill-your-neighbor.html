@@ -118,7 +118,7 @@
     const term = new Terminal({
       convertEol: true,
       cursorBlink: true,
-      fontSize: 14,
+      fontSize: window.innerWidth < 500 ? 12 : 14,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       theme: { background: "#0f1115" },
     });
@@ -141,18 +141,62 @@
       Atomics.notify(ctrl, 0);
     }
 
+    // ---- word wrapping ----
+    // xterm.js only wraps by character, which splits words in half on narrow
+    // screens like phones. This tracks the cursor column and moves a word to the
+    // next line when it won't fit, the way a normal terminal-less text view would.
+    const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/y; // color codes take no space on screen
+    let col = 0, word = "", wordLen = 0, pendingBreak = false;
+
+    function resetWrap() { col = 0; word = ""; wordLen = 0; pendingBreak = false; }
+
+    function writeWrapped(text, final) {
+      const cols = term.cols;
+      let out = "";
+      const lineBreak = () => { out += "\r\n"; col = 0; pendingBreak = false; };
+      const flushWord = () => {
+        if (!word) return;
+        if (pendingBreak) lineBreak();
+        if (col > 0 && col + wordLen > cols && wordLen <= cols) lineBreak();
+        out += word;
+        col += wordLen;
+        if (col > cols) col = ((col - 1) % cols) + 1; // a word longer than a line is wrapped by xterm
+        word = ""; wordLen = 0;
+      };
+      for (let i = 0; i < text.length;) {
+        const ch = text[i];
+        if (ch === "\x1b") {
+          ANSI.lastIndex = i;
+          const m = ANSI.exec(text);
+          if (m) { word += m[0]; i += m[0].length; continue; }
+        }
+        i++;
+        if (ch === "\n") { flushWord(); out += "\r\n"; col = 0; pendingBreak = false; }
+        else if (ch === "\r") { flushWord(); out += "\r"; col = 0; pendingBreak = false; }
+        else if (ch === " " || ch === "\t") {
+          flushWord();
+          if (col + 1 > cols) pendingBreak = true; // drop a space that lands on the wrap point
+          else { out += " "; col++; }
+        } else { word += ch; wordLen++; }
+      }
+      if (final) flushWord(); // e.g. a prompt with no trailing space, before waiting for input
+      if (out) term.write(out);
+    }
+
     term.onData((chunk) => {
       for (const ch of chunk) {
         if (ch === "\r") {
           term.write("\r\n");
+          col = 0;
           queued.push(lineBuf);
           lineBuf = "";
           if (awaitingInput && queued.length) deliver(queued.shift());
         } else if (ch === "\x7f") {
-          if (lineBuf.length) { lineBuf = lineBuf.slice(0, -1); term.write("\b \b"); }
+          if (lineBuf.length) { lineBuf = lineBuf.slice(0, -1); term.write("\b \b"); if (col > 0) col--; }
         } else if (ch >= " " && ch !== "\x7f") {
           lineBuf += ch;
           term.write(ch);
+          col = col >= term.cols ? 1 : col + 1;
         }
         // escape sequences (arrows etc.) and control characters are ignored
       }
@@ -187,6 +231,7 @@
       wrap.hidden = false;
       if (!opened) { term.open(document.getElementById("terminal")); opened = true; }
       term.reset();
+      resetWrap();
       fit.fit();
 
       try {
@@ -199,15 +244,16 @@
 
         worker.onmessage = (e) => {
           const m = e.data;
-          if (m.type === "out") term.write(m.text);
+          if (m.type === "out") writeWrapped(m.text, false);
           else if (m.type === "need-input") {
+            writeWrapped("", true);
             awaitingInput = true;
             if (queued.length) deliver(queued.shift());
             term.focus();
           }
           else if (m.type === "status") setStatus(m.text);
           else if (m.type === "ready") setStatus("Running. Click the terminal and type.");
-          else if (m.type === "done") { setStatus("Game over."); restartBtn.textContent = "Play again"; restartBtn.hidden = false; }
+          else if (m.type === "done") { writeWrapped("", true); setStatus("Game over."); restartBtn.textContent = "Play again"; restartBtn.hidden = false; }
           else if (m.type === "error") { setStatus("Something went wrong: " + m.text); restartBtn.textContent = "Try again"; restartBtn.hidden = false; }
         };
         worker.onerror = (e) => { setStatus("Worker error: " + e.message); restartBtn.textContent = "Try again"; restartBtn.hidden = false; };
