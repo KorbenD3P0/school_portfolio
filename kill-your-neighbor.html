@@ -90,7 +90,7 @@
     const OWNER = "KorbenD3P0", REPO = "KillYourNeighbor", BRANCH = "main";
     const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/`;
     // Used only if the GitHub file listing is unavailable (e.g. API rate limit).
-    const FALLBACK_FILES = ["main.py", "gameLoop.py", "dealDeck.py", "settings.py"];
+    const FALLBACK_FILES = ["main.py", "gameLoop.py", "dealDeck.py", "settings.py", "output.py"];
     // Local testing only: ?src=http://localhost:8000/ loads the game from there instead.
     const LOCAL_SRC = ["localhost", "127.0.0.1"].includes(location.hostname)
       ? new URLSearchParams(location.search).get("src") : null;
@@ -238,7 +238,8 @@
         setStatus("Fetching the latest game from GitHub…");
         const files = await loadSource();
 
-        ctrl = new Int32Array(new SharedArrayBuffer(8));
+        ctrl = new Int32Array(new SharedArrayBuffer(12));
+        ctrl[2] = term.cols; // terminal width, read by the game for word wrapping
         data = new Uint8Array(new SharedArrayBuffer(4096));
         worker = new Worker("kyn/kyn-worker.js");
 
@@ -266,7 +267,11 @@
     }
 
     let opened = false;
-    window.addEventListener("resize", () => { if (!wrap.hidden) fit.fit(); });
+    window.addEventListener("resize", () => {
+      if (wrap.hidden) return;
+      fit.fit();
+      if (ctrl) ctrl[2] = term.cols; // keep the game's wrapping in step with the screen
+    });
     playBtn.addEventListener("click", start);
     restartBtn.addEventListener("click", start);
   </script>

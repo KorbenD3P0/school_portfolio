@@ -5,7 +5,7 @@
 const PYODIDE_VERSION = "0.29.5";
 importScripts(`https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/pyodide.js`);
 
-let ctrl, data; // shared memory: ctrl[0] = "line ready" flag, ctrl[1] = byte length
+let ctrl, data; // shared memory: ctrl[0] = "line ready" flag, ctrl[1] = byte length, ctrl[2] = terminal width in columns
 
 function readInput() {
   // Block until the page writes a line and flips the flag.
@@ -19,9 +19,10 @@ function readInput() {
 self.kynWrite = (s) => postMessage({ type: "out", text: String(s) });
 self.kynNeedInput = () => postMessage({ type: "need-input" });
 self.kynReadInput = readInput;
+self.kynCols = () => Atomics.load(ctrl, 2) || 80; // live width, so output wrapping follows the screen
 
 const BOOT = `
-import sys, builtins, js, runpy
+import sys, os, shutil, builtins, js, runpy
 
 class _Term:
     def write(self, s):
@@ -42,6 +43,13 @@ def _input(prompt=""):
     return js.kynReadInput()
 
 builtins.input = _input
+
+# There is no real terminal here, so shutil.get_terminal_size() would always say 80.
+# Report the width of the on-page terminal instead (the game's output.py uses this to word-wrap).
+def _term_size(fallback=(80, 24)):
+    return os.terminal_size((js.kynCols(), 24))
+
+shutil.get_terminal_size = _term_size
 sys.path.insert(0, "/kyn")
 `;
 
